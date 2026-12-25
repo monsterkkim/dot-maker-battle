@@ -1307,7 +1307,8 @@ function bRender(){const sh=B.shake;B.shake=Math.max(0,sh-.4);runJobs(10);
     if(sp&&sp.c&&sp.c.width&&isFinite(sx)&&isFinite(sy)&&isFinite(sc)&&sc>0){const tl=isFinite(e.tl)?e.tl:0;
       if(tl&&!e.fall){bg.save();bg.translate(sx,sy);bg.rotate(tl);bg.drawImage(sp.c,-sp.hw*sc,-sp.up*sc,sp.c.width*sc,sp.c.height*sc);bg.restore()}else bg.drawImage(sp.c,sx-sp.hw*sc,sy-sp.up*sc,sp.c.width*sc,sp.c.height*sc)}
     bg.globalAlpha=1;
-    if(e.isP&&!e.fall&&isFinite(sx)&&isFinite(sy)){const ty=sy-(GL*.62)*k-10+Math.sin(B.t*6)*3;bg.fillStyle='#ffc23d';bg.strokeStyle='#5a2a00';bg.lineWidth=2;bg.beginPath();bg.moveTo(sx-8,ty-9);bg.lineTo(sx+8,ty-9);bg.lineTo(sx,ty+2);bg.closePath();bg.fill();bg.stroke()}if(!e.fall&&!e.drop)dmgLabel2(e,sx,sy-(GL*.62)*k*(e.size||1)-(e.isP?22:4))};
+    const allyArr=!!B.team&&!e.fall&&pl&&e.team===pl.team;
+    if(!e.fall&&isFinite(sx)&&isFinite(sy)){if(e.isP&&!B.team){const ty=sy-(GL*.62)*k-10+Math.sin(B.t*6)*3;bg.fillStyle='#ffc23d';bg.strokeStyle='#5a2a00';bg.lineWidth=2;bg.beginPath();bg.moveTo(sx-8,ty-9);bg.lineTo(sx+8,ty-9);bg.lineTo(sx,ty+2);bg.closePath();bg.fill();bg.stroke()}else if(allyArr){const mine=e.isP,sz=mine?1:.86,ty=sy-(GL*.62)*k-(mine?10:8)+Math.sin(B.t*6)*3,w=8*sz,h=11*sz;bg.save();bg.beginPath();bg.moveTo(sx-w,ty-h);bg.lineTo(sx+w,ty-h);bg.lineTo(sx,ty+2);bg.closePath();bg.fillStyle='#3fa9ff';bg.fill();bg.lineJoin='round';bg.strokeStyle=mine?'#ffffff':'#0a1c33';bg.lineWidth=mine?3:2;bg.stroke();bg.restore()}}if(!e.fall&&!e.drop)dmgLabel2(e,sx,sy-(GL*.62)*k*(e.size||1)-((e.isP||allyArr)?22:4))};
   behind.forEach(draw);
   drawArena(CX,CY,k,SY,B.RI,Math.max(10,9*k));skidRender(P,k);gimRenderGround(P,k);devRenderGround(P,k);crownRender(P,k);debrisRender(P,k);wpnRender(P,k);wpn2Ground(P,k);gmRenderGround(P,k);
   // 그림자
