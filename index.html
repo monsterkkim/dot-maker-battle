@@ -604,7 +604,7 @@ function voxelPreview(g,st,sx,sy,rot,S,dark){if(st.sc)S/=st.sc;const a=Math.cos(
     else if(t<=2){const XX=x+(t==1?1:0);x0=x1=x2=x3=XX;y0=y;z0=z;y1=y+1;z1=z;y2=y+1;z2=z+1;y3=y;z3=z+1}
     else{const YY=y+(t==3?1:0);y0=y1=y2=y3=YY;x0=x;z0=z;x1=x+1;z1=z;x2=x+1;z2=z+1;x3=x;z3=z+1}
     g.moveTo(sx+x0*ax-y0*bx,sy+x0*ay+y0*by-z0*zz);g.lineTo(sx+x1*ax-y1*bx,sy+x1*ay+y1*by-z1*zz);g.lineTo(sx+x2*ax-y2*bx,sy+x2*ay+y2*by-z2*zz);g.lineTo(sx+x3*ax-y3*bx,sy+x3*ay+y3*by-z3*zz);g.closePath()}
-  if(cur){g.fill();g.stroke()}}
+  if(cur){g.fill();g.stroke()}return m}
 function drawStack(g,st,sx,sy,rot,S,o={}){const c=Math.cos(rot)*S,s=Math.sin(rot)*S;
   if(!o.noShadow){g.globalAlpha=.3*(o.alpha??1);g.setTransform(c,s,-s,c,sx+S,sy+S);g.drawImage(st.sh,-HW,-HW)}
   const n=o.upto!=null?Math.min(st.L.length,o.upto+1):st.L.length;
@@ -1171,17 +1171,22 @@ function drawArenaBG(W,H){const c=mk(W,H),g=c.getContext('2d');let gr=g.createLi
 // ===== 큐브형 차량 스프라이트: 각도별로 미리 그려 두고 꺼내 씀 =====
 const NA=32;
 function sprIdx(rot){if(!isFinite(rot))return 0;const i=Math.round(((rot%TAU+TAU)%TAU)/TAU*NA)%NA;return isFinite(i)?(i+NA)%NA:0}
-function sprBlank(g,w,h){try{const d=g.getImageData(0,0,w,h).data;for(let i=3;i<d.length;i+=12)if(d[i])return false;return true}catch(_){return false}}
-function spriteJob(e,i,K){const k0=K||B.k0,hw=Math.ceil(34*k0)+4,up=Math.ceil((GL*.94+34*.58)*k0)+4,dn=Math.ceil(34*.58*k0)+4,c=mk(hw*2,up+dn),g=c.getContext('2d');
+function sprBlank(g,w,h){try{const d=g.getImageData(0,0,w,h).data;for(let i=3;i<d.length;i+=4)if(d[i])return false;return true}catch(_){return false}}
+// 차량 스프라이트 전용 캔버스: CPU(소프트웨어) 캔버스로 만들어 폰에서 GPU 캔버스 텍스처가 비워지는(빈 화면) 문제를 막음
+function sprCtx(w,h){const c=mk(w,h);let g=null;try{g=c.getContext('2d',{willReadFrequently:true})}catch(_){g=null}if(!g)try{g=c.getContext('2d')}catch(_){g=null}return[c,g]}
+function spriteJob(e,i,K){const k0=K||B.k0,hw=Math.ceil(34*k0)+4,up=Math.ceil((GL*.94+34*.58)*k0)+4,dn=Math.ceil(34*.58*k0)+4,[c,g]=sprCtx(hw*2,up+dn);
   if(!e.st||!e.st.faces||!e.st.faces.length)throw new Error('empty stack');
-  const put=()=>{g.clearRect(0,0,c.width,c.height);voxelPreview(g,e.st,hw,up,i*TAU/NA,k0,false)};
-  put();if(sprBlank(g,c.width,c.height)&&e.st.pre){e.st.pre=null;put()}   // 캐시된 면 데이터가 어긋나 빈 스프라이트가 나오면 다시 계산
+  if(!g)throw new Error('no 2d context');
+  let m=0;const put=()=>{g.clearRect(0,0,c.width,c.height);m=voxelPreview(g,e.st,hw,up,i*TAU/NA,k0,false)};
+  put();if(!(m>0)&&e.st.pre){e.st.pre=null;put()}   // 캐시된 면 데이터가 어긋나 빈 스프라이트가 나오면 다시 계산
+  if(!(m>0))throw new Error('blank sprite');   // 실제로 아무것도 안 그려졌으면 캐시하지 않고 실패 처리(그리기 쪽에서 직접 그리기로 폴백)
   e.spr[i]={c,hw,up}}
 function runJobs(budget){const t0=performance.now();while(B&&B.jobs.length&&performance.now()-t0<budget){const[e,i]=B.jobs.shift();if(e.spr[i]===undefined)try{spriteJob(e,i)}catch(_){e.spr[i]=null}}}
-function getSpr(e,rot){const i=sprIdx(rot),need=Math.ceil(34*B.k0)+4;if(!e.spr)e.spr=[];const ok=s=>!!(s&&s.c&&s.c.width>0&&s.hw===need);
+function getSpr(e,rot){const i=sprIdx(rot),need=Math.ceil(34*B.k0)+4;if(!e.spr)e.spr=[];const ok=s=>!!(s&&s.c&&s.c.width>0&&s.hw===need&&s.bad!==true);
   if(ok(e.spr[i]))return e.spr[i];
   for(let d=1;d<NA/2;d++){const a=e.spr[(i+d)%NA],b=e.spr[(i-d+NA)%NA];if(ok(a))return a;if(ok(b))return b}
-  try{spriteJob(e,i)}catch(_){try{e.st.pre=null;spriteJob(e,i)}catch(__){return null}}
+  if(e._sprT&&performance.now()-e._sprT<250)return null;e._sprT=performance.now();   // 실패가 잦을 때 매 프레임 재시도로 렌더가 멈추지 않게
+  try{spriteJob(e,i)}catch(_){try{e.st.pre=null;spriteJob(e,i)}catch(__){e.spr[i]=null;return null}}
   return ok(e.spr[i])?e.spr[i]:null}
 addEventListener('resize',()=>{if(inBattle)bResize()});
 const water=mk(64,64);{const g=water.getContext('2d'),im=g.createImageData(64,64),d=im.data;
@@ -1206,7 +1211,7 @@ function respawn(e){e.respT=0;let best=null,bd=-1;for(let k=0;k<12;k++){const a=
   clearBuff(e);Object.assign(e,{dmg:0,eject:null,tum:null,frz:0,bub:0,x:best[0],y:best[1],vx:0,vy:0,z:0,fall:false,out:false,drop:true,jz:130,jvz:0,inv:2.2,fx:null,jump:null,lastHit:null,skp:null,pa:null,spin:0,a:Math.atan2(-best[1],-best[0])});if(e.isP){banner('부활!');B.cx*=.5;B.cy*=.5}}
 const idleOK=()=>!inBattle||(B&&B.done);let LPS=null;
 function battleK0(){const a=innerHeight/innerWidth,VWx=a>=1?480:Math.round(480/a);return VWx*.52/72}
-function preSpr(st){const K=battleK0();if(st.sk!==K){st.spr=[];st.sk=K}const e={st,spr:st.spr};let i=0;const go=()=>{if(!idleOK()){setTimeout(go,400);return}const t0=performance.now();while(i<NA&&performance.now()-t0<8){const j=(i*5)%NA;if(!e.spr[j])spriteJob(e,j,K);i++}if(i<NA)setTimeout(go,40)};setTimeout(go,60)}
+function preSpr(st){const K=battleK0();if(st.sk!==K){st.spr=[];st.sk=K}const e={st,spr:st.spr};let i=0;const go=()=>{if(!idleOK()){setTimeout(go,400);return}const t0=performance.now();while(i<NA&&performance.now()-t0<8){const j=(i*5)%NA;if(!e.spr[j])try{spriteJob(e,j,K)}catch(_){}i++}if(i<NA)setTimeout(go,40)};setTimeout(go,60)}
 let NM=null,NPS=null;function prepNext(){if(!idleOK())return;const a=innerHeight/innerWidth,S=480,W=a>=1?S:Math.round(S/a),H=a>=1?Math.round(S*a):S,map=newMap(),th=THEMES[map.th];NM={map,W,H,bg:th.id=='mech'?drawArenaBG(W,H):drawThemeBG(W,H,th.id)};setTimeout(()=>{if(!idleOK()||!CM)return;const key=bdKey(curV().id,bdOf(curV().id));NPS=LPS&&LPS.key==key?LPS:{key,st:battleStack(CM)};preSpr(NPS.st)},150)}
 function startBattle(mode){const ranked=mode=='rank',evm=mode=='event'?weekEvent():null,crown=mode=='crown',gm=GMN[mode]?mode:'',team=mode=='team'||gm=='soccer';if(ranked||evm||crown||team||gm)mode='brawl';if(evm&&evm.id=='icecup')NM=null;
   closeSheet();
@@ -1221,7 +1226,7 @@ function startBattle(mode){const ranked=mode=='rank',evm=mode=='event'?weekEvent
     const sp=document.createElement('span');sp.textContent=e.isP?'나':e.name;const hp=document.createElement('i');hp.className='hp';d.append(c,sp,hp);e.chip=d;
     if(B.team){const mine=e.team===myTeam;d.classList.add(mine?'tOur':'tOpp');d.append(el('em','tb',mine?'우리':'상대'));(mine?ourBox:oppBox).append(d)}else chipsEl.append(d);
     e.wpn=MP.role=='client'&&NETCFG?null:(wpnOf(e)||pick(WK));if(e.isP&&e.wpn)setTimeout(()=>skillBtnSet(e),0);e.lives=B.crown||B.gm?99:LIVES;e.crown=0;e.dmg=0;e.eject=null;hpChip(e);dmgChip(e)}
-  for(const e of B.E){const st=e.st;if(st.sk!==B.k0){st.spr=[];st.sk=B.k0}e.spr=st.spr}for(let i=0;i<NA;i++)for(const e of B.E)B.jobs.push([e,(i*5)%NA]);
+  {const P0=B.E[0];if(!P0.st||!P0.st.faces||!P0.st.faces.length)P0.st=battleStack(CM)}for(const e of B.E){const st=e.st;if(st.sk!==B.k0){st.spr=[];st.sk=B.k0}e.spr=st.spr}for(let i=0;i<NA;i++)for(const e of B.E)B.jobs.push([e,(i*5)%NA]);
   LPS={key:pkey,st:B.E[0].st};inBattle=true;$('gar').style.display='none';$('bt').style.display='block';$('bt').classList.remove('over');$('bTime').textContent='0:00';{const sp=$('bShr');sp.textContent=B.crown?'왕관 10초':'다음 축소 10초';sp.classList.remove('hot')}crownHud();for(const id of['dash','skill']){const b=$(id);b.style.setProperty('--cd',1);b.classList.remove('cd','press')}$('res').classList.remove('show');$('hint').style.opacity=1;$('buff').classList.remove('show');$('icard').classList.remove('show');$('hint').style.display=B.tut?'none':'';coach();banner('3');toast((ranked?'랭킹전 · '+(G.promo?'승급전':rankName(G.rt))+' · ':evm?'🎉 '+evm.n+' · ':gm?GMN[gm]+' · ':crown?'왕관 쟁탈 · ':team?'2:2 팀전 · ':'')+THEMES[B.map.th].n+' · '+B.map.t+' 경기장'+(GIM[B.gim]&&GIM[B.gim].n?' · '+GIM[B.gim].n:'')+(DEVS[B.gim]&&DEVS[B.gim][2]!=(GIM[B.gim]||{}).n?' · '+DEVS[B.gim][2]:''))}
 $('rHL').onclick=hlShow;$('rAgain').onclick=()=>MP.role=='host'&&NETCFG?mpStart():startBattle(B.ev?'event':B.ranked?'rank':B.gm?B.gm:B.crown?'crown':B.team?'team':B.mode);
 function exitBattle(){if(MP.role&&NETCFG&&B&&!B.done){if(MP.role=='client')mpSend(MP.conn,{t:'leave'});mpLeave(true)}NETCFG=null;inBattle=false;document.body.classList.remove('crownm');bgmStop();prepFoes(true);$('bt').style.display='none';$('gar').style.display='flex';joy.on=false;$('joy').style.display='none';gResize();dirty=true}
@@ -1302,10 +1307,16 @@ function bRender(){const sh=B.shake;B.shake=Math.max(0,sh-.4);runJobs(10);
   const P=(x,y,z=0)=>[CX+x*k,CY+y*k*SY-z*k*SZ];
   bg.setTransform(1,0,0,1,0,0);bg.globalAlpha=1;bg.drawImage(BBG,0,0);
   const L=B.E.filter(e=>!e.out).sort((a,b)=>a.y-b.y),behind=L.filter(e=>e.fall&&e.y<0),front=L.filter(e=>!(e.fall&&e.y<0));
-  const draw=e=>{const rot=isFinite(e.a)?e.a+Math.PI/2:0,sp=getSpr(e,rot),[sx,sy]=P(e.x,e.y,e.fall?e.z:(e.jz||0)),sc=k/B.k0*(e.size||1);
+  const draw=e=>{const rot=isFinite(e.a)?e.a+Math.PI/2:0;let sp=getSpr(e,rot);const[sx,sy]=P(e.x,e.y,e.fall?e.z:(e.jz||0)),sc=k/B.k0*(e.size||1);
     let al=e.fall?Math.max(0,1+e.z/160):(e.inv>0&&Math.floor(B.t*12)%2?.45:e.hide>0?(e.isP?.5:.25):1);if(e.isP&&!e.fall&&!(al>0))al=1;bg.globalAlpha=al;
+    // 내 차 스프라이트가 비어 버린 경우(폰에서 캔버스 내용이 비워지는 등) 주기적으로 확인해 다시 그림
+    if(e.isP&&sp&&sp.c&&!e.fall&&(!e._ckT||performance.now()-e._ckT>400)){e._ckT=performance.now();if(sprBlank(sp.c.getContext('2d'),sp.c.width,sp.c.height)){sp.bad=true;const si=e.spr?e.spr.indexOf(sp):-1;if(si>=0)e.spr[si]=undefined;e._sprT=0;sp=getSpr(e,rot)}}
     if(sp&&sp.c&&sp.c.width&&isFinite(sx)&&isFinite(sy)&&isFinite(sc)&&sc>0){const tl=isFinite(e.tl)?e.tl:0;
       if(tl&&!e.fall){bg.save();bg.translate(sx,sy);bg.rotate(tl);bg.drawImage(sp.c,-sp.hw*sc,-sp.up*sc,sp.c.width*sc,sp.c.height*sc);bg.restore()}else bg.drawImage(sp.c,sx-sp.hw*sc,sy-sp.up*sc,sp.c.width*sc,sp.c.height*sc)}
+    else if((!sp||sp.bad)&&e.st&&e.st.faces&&e.st.faces.length&&isFinite(sx)&&isFinite(sy)&&isFinite(sc)&&sc>0){const tl=isFinite(e.tl)?e.tl:0;
+      // 스프라이트를 못 쓴 경우: 스프라이트 없이 화면에 바로 복셀 차체를 그려 어떤 환경에서도 차가 사라지지 않게 함
+      bg.save();if(tl&&!e.fall)bg.translate(sx,sy),bg.rotate(tl),bg.translate(-sx,-sy);
+      try{voxelPreview(bg,e.st,sx,sy,rot,B.k0*sc,false)}catch(_){e.st.pre=null;try{voxelPreview(bg,e.st,sx,sy,rot,B.k0*sc,false)}catch(__){}}bg.restore()}
     bg.globalAlpha=1;
     const allyArr=!!B.team&&!e.fall&&pl&&e.team===pl.team;
     if(!e.fall&&isFinite(sx)&&isFinite(sy)){if(e.isP&&!B.team){const ty=sy-(GL*.62)*k-10+Math.sin(B.t*6)*3;bg.fillStyle='#ffc23d';bg.strokeStyle='#5a2a00';bg.lineWidth=2;bg.beginPath();bg.moveTo(sx-8,ty-9);bg.lineTo(sx+8,ty-9);bg.lineTo(sx,ty+2);bg.closePath();bg.fill();bg.stroke()}else if(allyArr){const mine=e.isP,sz=mine?1:.86,ty=sy-(GL*.62)*k-(mine?10:8)+Math.sin(B.t*6)*3,w=8*sz,h=11*sz;bg.save();bg.beginPath();bg.moveTo(sx-w,ty-h);bg.lineTo(sx+w,ty-h);bg.lineTo(sx,ty+2);bg.closePath();bg.fillStyle='#3fa9ff';bg.fill();bg.lineJoin='round';bg.strokeStyle=mine?'#ffffff':'#0a1c33';bg.lineWidth=mine?3:2;bg.stroke();bg.restore()}}if(!e.fall&&!e.drop)dmgLabel2(e,sx,sy-(GL*.62)*k*(e.size||1)-((e.isP||allyArr)?22:4))};
@@ -2450,5 +2461,52 @@ requestAnimationFrame(loop);
 #chips.team .pc.me{box-shadow:0 0 0 1.5px #3fa9ff inset,0 0 10px rgba(255,150,40,.75),0 3px 0 rgba(0,0,0,.35)!important}
 #chips.team .pc.real::before{display:none!important}
 @media (max-width:360px){#chips.team .pc{width:42px!important;max-width:42px!important;flex-basis:42px}#chips.team .pc canvas{width:29px!important;height:29px!important}#chips.team .tvs{font-size:11px;padding:3px 4px}}
+</style>
+<style>
+/* 2026-12-25 상단 카드·중앙 모드 HUD 글자 그리드 정리 (360~390px) */
+#bh{gap:8px!important;padding:calc(max(6px,env(safe-area-inset-top)) + 4px) 10px 8px!important;align-items:flex-start!important}
+#chips{gap:5px!important;align-items:flex-start!important}
+.pc{position:relative!important;flex:0 1 54px!important;width:54px!important;max-width:54px!important;min-width:0!important;height:60px!important;box-sizing:border-box!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:flex-start!important;gap:1px!important;padding:3px 0 2px!important;overflow:visible!important}
+.pc canvas{width:38px!important;height:38px!important;flex:none!important;border-radius:9px!important}
+.pc span{display:block!important;flex:none!important;width:100%!important;max-width:100%!important;height:13px!important;font-size:10px!important;line-height:13px!important;text-align:center!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;padding:0!important;box-sizing:border-box!important}
+.pc .dm{position:absolute!important;top:2px!important;right:2px!important;bottom:auto!important;left:auto!important;padding:1px 3px!important;border-radius:6px!important;font:900 8.5px/1.2 system-ui,sans-serif!important;letter-spacing:0!important;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.55)}
+.pc .hp{top:2px!important;left:3px!important;right:auto!important;gap:1px!important;align-items:center!important}
+.pc .hp b{width:7px!important;height:6px!important}
+.pc .hp .zb{font-size:8px!important;line-height:1!important}
+.pc .dm+.hp,.pc .hp+.dm{z-index:2}
+.tbox{width:82px!important;flex:0 0 82px!important;align-items:stretch!important;gap:4px!important}
+#bTime{min-width:0!important;width:100%!important;box-sizing:border-box!important;height:34px!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:0!important;line-height:1!important}
+#bShr{min-width:0!important;width:100%!important;box-sizing:border-box!important;height:23px!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:0 2px!important;font-size:10px!important;line-height:1!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
+#bExit{align-self:flex-start!important}
+/* 중앙 모드 HUD(폭탄 돌리기 등): 아이콘+숫자 한 줄, 문구는 카드 전체 폭에 가운데 정렬 */
+#crownCd.gm{width:max-content!important;max-width:calc(100vw - 16px)!important;min-width:168px!important;padding:6px 16px 8px!important;grid-template-columns:auto auto!important;justify-content:center!important;align-items:center!important;column-gap:6px!important;row-gap:0!important}
+#crownCd.gm .cr{grid-column:1!important;grid-row:1!important;justify-self:end!important;align-self:center!important;width:32px!important;height:24px!important;margin:0!important}
+#crownCd.gm .n{grid-column:2!important;grid-row:1!important;font-size:38px!important;line-height:38px!important;min-width:0!important;padding:0 2px 0 0!important;text-align:left!important}
+#crownCd.gm .l{grid-column:1/-1!important;grid-row:2!important;margin-top:4px!important;font-size:12.5px!important;line-height:1.2!important;white-space:nowrap!important;text-align:center!important}
+#crownCd.gm .bar{grid-column:1/-1!important;grid-row:3!important;margin-top:6px!important}
+#crownCd.gm .pts{grid-column:1/-1!important;grid-row:4!important;margin-top:5px!important;line-height:1.1!important;text-align:center!important}
+/* 2:2 팀전 카드: 같은 높이 그리드 안에 썸네일·이름·우리/상대 배지 */
+#chips.team{gap:4px!important;align-items:flex-start!important}
+#chips.team .tg{align-items:flex-start!important}
+#chips.team .pc{flex:0 0 46px!important;width:46px!important;max-width:46px!important;height:60px!important;padding:2px 0 2px!important;gap:0!important;justify-content:center!important}
+#chips.team .pc canvas{width:30px!important;height:30px!important;border-radius:8px!important}
+#chips.team .pc span{height:11px!important;font-size:8.5px!important;line-height:11px!important;letter-spacing:-.2px!important}
+#chips.team .pc .dm{top:1px!important;right:1px!important;padding:1px 2px!important;font-size:7.5px!important;border-radius:5px!important}
+#chips.team .pc .hp{top:1px!important;left:2px!important}
+#chips.team .pc .hp b{width:6px!important;height:5px!important}
+#chips.team .pc .tb{position:static!important;left:auto!important;bottom:auto!important;transform:none!important;margin-top:1px!important;padding:2px 4px!important;border-radius:4px!important;font:800 7.5px/1 system-ui,sans-serif!important;letter-spacing:.2px!important}
+@media (max-width:374px){
+  #bh{padding-left:8px!important;padding-right:8px!important;gap:6px!important}
+  #chips{gap:4px!important}
+  .tbox{width:74px!important;flex-basis:74px!important}
+  #bShr{font-size:9.5px!important}
+  #bExit{width:38px!important;height:38px!important}
+  .pc{flex:0 1 52px!important;width:52px!important;max-width:52px!important}
+  .pc span{font-size:9.5px!important;letter-spacing:-.2px!important}
+  #chips.team .pc{flex:0 0 42px!important;width:42px!important;max-width:42px!important}
+  #chips.team .pc canvas{width:28px!important;height:28px!important}
+  #chips.team .pc .dm{font-size:7px!important;padding:1px 1.5px!important}
+  #chips.team .pc span{font-size:8px!important;letter-spacing:-.2px!important}
+}
 </style>
 </html>
